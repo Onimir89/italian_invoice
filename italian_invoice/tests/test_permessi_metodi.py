@@ -389,6 +389,7 @@ class TestPermessiMetodi(IntegrationTestCase):
 		self.assertRaises(frappe.PermissionError, fatture_passive.find_matching_items, self.supplier, righe)
 		self._come("Accounts User")
 		self.assertEqual(trovati(), (True, True))
+		self.assertEqual(fatture_passive.find_matching_items("_Test Fornitore senza articoli", righe), {})
 		self._solo("Item", "_Test Permessi Altro")
 		self.assertEqual(trovati(), (False, False))
 
