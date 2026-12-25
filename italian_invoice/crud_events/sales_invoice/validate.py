@@ -1,5 +1,6 @@
 import frappe
 from frappe import _
+from frappe.utils import flt
 
 
 def get_original_invoice(doc):
@@ -17,6 +18,22 @@ def is_subject_to_letter_of_intent(doc):
 		if customer.custom_abilita_lettera_dintento:
 			return True
 	return False
+
+
+def copy_payment_schedule(doc, rows):
+	"""The instalments of the invoice on its credit note: same terms, none of what was paid, and the amounts of the
+	note, which may be for a part of the invoice. ERPNext leaves a credit note without any."""
+	left = flt(abs(doc.rounded_total or doc.grand_total), 2)
+	total, portions = left, sum(row.invoice_portion or 0 for row in rows)
+	for index, row in enumerate(rows, 1):
+		share = flt(total * (row.invoice_portion or 0) / portions, 2) if portions else 0
+		amount = left if index == len(rows) else min(share, left)
+		left = flt(left - amount, 2)
+		row.name = row.parent = None
+		row.payment_amount = row.outstanding = amount
+		row.base_payment_amount = row.base_outstanding = flt(amount * (doc.conversion_rate or 1), 2)
+		row.paid_amount = row.base_paid_amount = row.discounted_amount = 0
+		doc.append("payment_schedule", row)
 
 
 def set_vat_collectability(doc, customer):
@@ -98,15 +115,7 @@ def execute(doc, method=None):
 		original_invoice = get_original_invoice(doc)
 
 		if original_invoice:
-			if original_invoice.payment_schedule:
-				for payment_schedule in original_invoice.payment_schedule:
-					payment_schedule.name = None
-					payment_schedule.parent = None
-					# what the invoice was paid is not paid on its credit note
-					payment_schedule.paid_amount = payment_schedule.discounted_amount = 0
-					payment_schedule.outstanding = payment_schedule.payment_amount
-
-					doc.append("payment_schedule", payment_schedule)
+			copy_payment_schedule(doc, original_invoice.payment_schedule)
 			doc.payment_terms_template = original_invoice.payment_terms_template
 
 	if is_subject_to_letter_of_intent(doc):

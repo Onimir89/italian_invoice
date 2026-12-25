@@ -13,7 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - `recalculate_payment_schedule` rifiuta una fattura già pagata, compensata, scontata o con un acconto, anche solo in parte: prima cancellava il pagato delle rate.
-- La nota di credito copia le rate della fattura senza il pagato.
+- La nota di credito prende le rate della fattura con gli importi suoi, senza il pagato: una nota parziale dichiarava nell'XML il pagamento dell'intera fattura.
 
 ## [16+fase.3] - 2026-12-25 (tag `v16-fase.3`)
 
