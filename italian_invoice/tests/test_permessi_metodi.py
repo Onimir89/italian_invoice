@@ -40,7 +40,8 @@ class TestPermessiMetodi(IntegrationTestCase):
 		commit = mock.patch.object(frappe.db, "commit")
 		commit.start()
 		self.addCleanup(commit.stop)
-		self.addCleanup(frappe.db.rollback)
+		frappe.db.savepoint("fase154")
+		self.addCleanup(frappe.db.rollback, save_point="fase154")
 		self.addCleanup(frappe.set_user, "Administrator")
 
 	def _come(self, *ruoli):
