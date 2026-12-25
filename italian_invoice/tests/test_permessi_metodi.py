@@ -4,6 +4,8 @@ import json
 from unittest import mock
 
 import frappe
+from erpnext.accounts.doctype.payment_entry.payment_entry import get_payment_entry
+from erpnext.accounts.doctype.sales_invoice.sales_invoice import make_sales_return
 from frappe.tests import IntegrationTestCase
 from frappe.utils import add_days, getdate, today
 
@@ -258,6 +260,55 @@ class TestPermessiMetodi(IntegrationTestCase):
 		with self.assertRaisesRegex(frappe.ValidationError, "già pagata"):
 			recalculate_payment_schedule(fattura.name)
 		self.assertEqual(frappe.get_all("Payment Schedule", {"parent": fattura.name}, campi), prima)
+
+	def _paga(self, fattura, importo):
+		pagamento = get_payment_entry("Sales Invoice", fattura.name, party_amount=importo, bank_account=self._cassa())
+		pagamento.update({"reference_no": "T156", "reference_date": today()})
+		return pagamento.insert(ignore_permissions=True).submit()
+
+	def _cassa(self):
+		return frappe.db.get_value("Account", {"company": COMPANY, "account_type": "Cash", "is_group": 0}, "name")
+
+	def _rifiutata(self, fattura):
+		prima = frappe.get_all("Payment Schedule", {"parent": fattura.name}, ["*"])
+		self._come("Accounts User")
+		with self.assertRaisesRegex(frappe.ValidationError, "già pagata"):
+			recalculate_payment_schedule(fattura.name)
+		self.assertEqual(frappe.get_all("Payment Schedule", {"parent": fattura.name}, ["*"]), prima)
+		frappe.set_user("Administrator")
+
+	def test_scadenze_dopo_un_pagamento_vero_o_uno_sconto_non_si_toccano(self):
+		# a payment ERPNext does not write on the instalments: only the invoice knows it
+		for sulle_rate in (0, 1):
+			with self.subTest(sulle_rate=sulle_rate):
+				frappe.db.set_value(
+					"Payment Terms Template", TERMS, "allocate_payment_based_on_payment_terms", sulle_rate
+				)
+				frappe.clear_document_cache("Payment Terms Template", TERMS)
+				fattura = self._fattura()
+				self._paga(fattura, 40)
+				self.assertEqual(frappe.db.get_value("Sales Invoice", fattura.name, "outstanding_amount"), 60)
+				self._rifiutata(fattura)
+		scontata = self._fattura()
+		rata = frappe.db.get_value("Payment Schedule", {"parent": scontata.name}, "name")
+		frappe.db.set_value("Payment Schedule", rata, {"discounted_amount": 100, "outstanding": 0})
+		self._rifiutata(scontata)
+
+	def test_scadenze_con_un_acconto_scalato_non_si_toccano(self):
+		for conferma in (True, False):
+			with self.subTest(conferma=conferma):
+				fattura = self._fattura(conferma=conferma)
+				fattura.db_set({"total_advance": 40, "outstanding_amount": 60})
+				self._rifiutata(fattura)
+
+	def test_la_nota_di_credito_non_eredita_il_pagato(self):
+		fattura = self._fattura()
+		self._paga(fattura, 40)
+		rata = frappe.db.get_value("Payment Schedule", {"parent": fattura.name}, "name")
+		frappe.db.set_value("Payment Schedule", rata, {"paid_amount": 40, "outstanding": 60})
+		nota = make_sales_return(fattura.name).insert(ignore_permissions=True)
+		self.assertTrue(nota.payment_schedule)
+		self.assertEqual({riga.paid_amount for riga in nota.payment_schedule}, {0})
 
 	def test_xml_non_dice_nulla_a_chi_non_ha_la_fattura(self):
 		confermata, bozza, ddt = self._fattura(), self._fattura(conferma=False), self._ddt()

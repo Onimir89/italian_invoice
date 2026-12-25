@@ -69,9 +69,12 @@ def xml(**valori):
 
 class TestSchemaXml(UnitTestCase):
 	def setUp(self):
-		rete = mock.patch("socket.socket.connect", side_effect=OSError("rete vietata"))
-		rete.start()
-		self.addCleanup(rete.stop)
+		self.rete = []
+		for nome in ("getaddrinfo", "socket.connect"):
+			# xmlschema falls back in silence on its own copy: a failure is not enough, no call at all
+			uscita = mock.patch(f"socket.{nome}", side_effect=OSError("rete vietata"))
+			self.rete.append(uscita.start())
+			self.addCleanup(uscita.stop)
 
 	def _valida(self, giorno, testo):
 		with mock.patch.object(xml_validator, "getdate", return_value=giorno):
@@ -80,6 +83,7 @@ class TestSchemaXml(UnitTestCase):
 	def test_valida_senza_rete(self):
 		valido, rapporto = XMLInvoiceValidator().validate(xml())
 		self.assertTrue(valido, rapporto)
+		self.assertFalse([uscita.call_args for uscita in self.rete if uscita.called])
 
 	def test_schema_in_vigore_nel_giorno(self):
 		prima, dal = datetime.date(2027, 1, 10), datetime.date(2027, 1, 11)
@@ -97,3 +101,16 @@ class TestSchemaXml(UnitTestCase):
 		testo = xml(**persona, name="Anna Maria De Luca", first_name="Anna Maria", last_name="De Luca")
 		self.assertIn("<Nome>Anna Maria</Nome>", testo)
 		self.assertIn("<Cognome>De Luca</Cognome>", testo)
+
+	def test_un_campo_solo_non_si_mescola_col_nome_del_cliente(self):
+		persona = {"type": "Individual", "tax_id": None, "fiscal_code": "RSSMRA80A01H501U", "name": "Mario Rossi"}
+		for campi in (
+			{"first_name": "Mario Rossi"},
+			{"first_name": "Mario", "last_name": "  "},
+			{"last_name": "Rossi"},
+			{"first_name": " ", "last_name": " "},
+		):
+			with self.subTest(campi):
+				testo = xml(**persona, **campi)
+				self.assertIn("<Nome>Mario</Nome>", testo)
+				self.assertIn("<Cognome>Rossi</Cognome>", testo)
