@@ -8,7 +8,12 @@ from typing import Dict, Tuple
 
 import frappe
 import xmlschema
+from frappe.utils import getdate
 from lxml import etree
+
+# FatturaPA schemas from fatturapa.gov.it, newest first, with the day they start to apply. Only the import of xmldsig is
+# changed, to the copy next to them: the original one is read from www.w3.org at every validation.
+SCHEMAS = (("2027-01-11", "schema_vfpr12_v1.2.4.xsd"), ("2025-04-01", "schema_vfpr12_v1.2.3.xsd"))
 
 logger = logging.getLogger("italian_invoice.validation")
 
@@ -17,7 +22,9 @@ class XMLInvoiceValidator:
 	"""Validatore per fatture elettroniche con gestione errori migliorata"""
 
 	def __init__(self):
-		self.xsd_path = frappe.get_app_path("italian_invoice", "utilities/schema_vfpr12.xsd")
+		today = str(getdate())
+		schema = next((name for since, name in SCHEMAS if since <= today), SCHEMAS[-1][1])
+		self.xsd_path = frappe.get_app_path("italian_invoice", "utilities", schema)
 		self.schema = None
 		self.errors = []
 		self.warnings = []
@@ -87,7 +94,7 @@ class XMLInvoiceValidator:
 		try:
 			# Carica schema se non già caricato
 			if not self.schema:
-				self.schema = xmlschema.XMLSchema(self.xsd_path)
+				self.schema = xmlschema.XMLSchema(self.xsd_path, allow="local")
 
 			# Valida
 			self.schema.validate(xml_content)

@@ -70,8 +70,8 @@
                 {% if doc.cessionario_committente.type == "Individual" %}
                     <CodiceFiscale>{{ doc.cessionario_committente.fiscal_code }}</CodiceFiscale>
                     <Anagrafica>
-                        <Nome>{{ doc.cessionario_committente.name.split()[0] }}</Nome>
-                        <Cognome>{{ doc.cessionario_committente.name.split()[1] }}</Cognome>
+                        <Nome>{{ doc.cessionario_committente.first_name or doc.cessionario_committente.name.split()[0] }}</Nome>
+                        <Cognome>{{ doc.cessionario_committente.last_name or doc.cessionario_committente.name.split()[1:]|join(' ') }}</Cognome>
                     </Anagrafica>
                 {% else %}
                     {# IdFiscaleIVA solo se il cliente ha la Partita IVA: gli enti

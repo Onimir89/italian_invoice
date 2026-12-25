@@ -5,6 +5,15 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [16+fase.4] - 2026-12-25 (tag `v16-fase.4`)
+
+### Changed
+- Schema FatturaPA in vigore: v1.2.3 (dal 1° aprile 2025) e, dall'11 gennaio 2027, v1.2.4, scelto dalla data del giorno. Il controllo non usa più la rete: `xmldsig` sta accanto agli schemi.
+- Clienti persone fisiche: nell'XML vanno nome e cognome dell'anagrafica; senza, tutto ciò che segue il primo nome è cognome («De Luca» diventava «De»).
+
+### Fixed
+- `recalculate_payment_schedule` rifiuta una fattura con una rata già pagata: prima cancellava il pagato delle rate.
+
 ## [16+fase.3] - 2026-12-25 (tag `v16-fase.3`)
 
 ### Security

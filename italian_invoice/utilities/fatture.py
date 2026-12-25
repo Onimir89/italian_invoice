@@ -411,6 +411,8 @@ def get_party_data(party, invoice):
 		"tax_id": party.tax_id,
 		"recipient_code": get_codice_destinatario(party),
 		"name": get_party_name(party),
+		"first_name": party.get("custom_first_name"),
+		"last_name": party.get("custom_last_name"),
 		# Ramo "Individual" (Nome/Cognome nell'XML) solo per persone fisiche
 		# senza Partita IVA: chi ha la Partita IVA passa da IdFiscaleIVA, gli
 		# enti senza Partita IVA (associazioni, condomini, ...) restano

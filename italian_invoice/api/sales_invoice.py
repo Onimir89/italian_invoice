@@ -21,6 +21,15 @@ def recalculate_payment_schedule(sales_invoice_name):
 	if not template.terms:
 		frappe.throw(_("Payment Terms Template has no terms"))
 
+	# the new rows start from zero paid: what was already paid on one would be lost
+	if frappe.db.get_value(
+		"Payment Schedule",
+		{"parent": sales_invoice_name, "parenttype": "Sales Invoice", "paid_amount": ["!=", 0]},
+		"name",
+		for_update=True,
+	):
+		frappe.throw(_("Una rata di questa fattura è già pagata: le scadenze non si ricalcolano."))
+
 	# Delete existing payment schedule
 	frappe.db.delete(
 		"Payment Schedule",

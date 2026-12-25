@@ -163,7 +163,7 @@ Sistema automatico dual-stage per gestire differenze minime nei pagamenti:
 Sistema multi-livello con feedback chiaro:
 
 - ✅ Validazione struttura XML
-- ✅ Conformità schema XSD FatturaPA v1.2.1
+- ✅ Conformità schema XSD FatturaPA v1.2.3 (v1.2.4 dall’11 gennaio 2027)
 - ✅ Business rules (P.IVA, Codice Fiscale, importi)
 - ✅ Messaggi di errore user-friendly con percorsi XML
 
