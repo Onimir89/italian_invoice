@@ -8,11 +8,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [16+fase.3] - 2026-12-25 (tag `v16-fase.3`)
 
 ### Security
-- `recalculate_payment_schedule` chiede il diritto sulla fattura: conferma se è confermata, scrittura se è in bozza.
-- `calculate_billing_gap` chiede la lettura del DDT.
-- `save_item_supplier_mappings` non è più chiamabile dal browser: la usa solo l'import della fattura fornitore.
-- `get_open_purchase_documents_summary` restituisce solo gli ordini e le ricevute che l'utente può leggere.
-- `create_purchase_invoice_from_document` chiede la lettura della Fattura Fornitori SDI; `get_items_by_supplier` e `find_matching_items` quella degli articoli.
+I metodi chiamabili dal browser lavorano coi diritti di chi li chiama:
+- `recalculate_payment_schedule` chiede il diritto sulla fattura (conferma se è confermata, scrittura se è in bozza) e rifiuta le annullate.
+- `calculate_billing_gap` chiede la lettura del DDT, `force_billing_complete` e `revert_billing_adjustment` il diritto di conferma.
+- `validate_invoice` e `get_xml` accettano solo fatture e chiedono la scrittura prima di ogni altra risposta.
+- `save_item_supplier_mappings` chiede la scrittura degli articoli. Nell'import di una fattura fornitore «Ricorda associazione» vale solo per chi li può modificare: per gli altri la fattura si crea e un avviso lo dice.
+- `process_supplier_invoice` chiede prima il diritto di creare la fattura e quello sulla Fattura Fornitori SDI; un permesso mancante resta un errore di permesso.
+- `get_open_purchase_documents_summary`, `get_items_by_supplier`, `find_matching_items` e i due registri IVA restituiscono solo ciò che l'utente può leggere, User Permissions comprese.
+- `create_purchase_invoice_from_document` chiede la lettura della Fattura Fornitori SDI, `check_document_type` quella del tipo di documento.
 
 ## [16+fase.2] - 2026-11-14 (tag `v16-fase.2`)
 

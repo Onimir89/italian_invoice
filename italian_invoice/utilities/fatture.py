@@ -1066,10 +1066,18 @@ def validate_xml_content(xml_content: str, doc=None):
 	return validator.validate(xml_content, doc)
 
 
+def _get_invoice(docname, doctype):
+	"""La fattura, se l'utente può allegarle l'XML; il doctype arriva dal browser."""
+	if doctype not in ("Sales Invoice", "Purchase Invoice"):
+		frappe.throw(_("Non è una fattura."), frappe.PermissionError)
+	doc = frappe.get_doc(doctype, docname)
+	doc.check_permission("write")
+	return doc
+
+
 @frappe.whitelist()
 def validate_invoice(docname, doctype):
-	doc = frappe.get_doc(doctype, docname)
-	frappe.has_permission(doctype, doc=doc, throw=True)
+	doc = _get_invoice(docname, doctype)
 
 	# Genera e allega fattura
 	e_invoice_fileDoc = prepare_and_attach_invoice(doc)
@@ -1494,7 +1502,7 @@ def handle_sdi_webhook(endpoint, data):
 @frappe.whitelist()
 def get_xml(docname, doctype):
 	# Una bozza può avere un nome provvisorio (BOZZA-…): non deve mai arrivare allo SDI.
-	if frappe.db.get_value(doctype, docname, "docstatus") != 1:
+	if _get_invoice(docname, doctype).docstatus != 1:
 		frappe.throw(_("Solo una fattura confermata può essere inviata al Sistema di Interscambio."))
 
 	file_path = validate_invoice(docname, doctype)

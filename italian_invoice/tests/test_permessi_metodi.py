@@ -7,15 +7,33 @@ import frappe
 from frappe.tests import IntegrationTestCase
 from frappe.utils import add_days, getdate, today
 
-from italian_invoice.api.delivery_note_billing_adjustment import calculate_billing_gap
+from italian_invoice.api.delivery_note_billing_adjustment import (
+	calculate_billing_gap,
+	force_billing_complete,
+	revert_billing_adjustment,
+)
 from italian_invoice.api.sales_invoice import recalculate_payment_schedule
+from italian_invoice.italian_invoice.report.registro_iva_acquisti import registro_iva_acquisti as acquisti
+from italian_invoice.italian_invoice.report.registro_iva_vendite import registro_iva_vendite as vendite
 from italian_invoice.tests.fixtures import TEST_COMPANY as COMPANY
 from italian_invoice.tests.test_numerazione import CUSTOMER, ITEM, _anagrafica, _crea_anagrafiche
-from italian_invoice.utilities import fatture_passive
+from italian_invoice.utilities import fatture, fatture_passive
 
 SUPPLIER = "_Test Permessi Fornitore"
 SUPPLIER_VAT = "09876543210"
 TERMS = "_Test Permessi 30 giorni"
+FATTURA = {
+	"fattura_elettronica_header": {
+		"cedente_prestatore": {"dati_anagrafici": {"id_fiscale_iva": {"id_paese": "IT", "id_codice": SUPPLIER_VAT}}}
+	},
+	"fattura_elettronica_body": [{
+		"dati_generali": {"dati_generali_documento": {"numero": "T154", "data": today(), "tipo_documento": "TD01"}},
+		"dati_beni_servizi": {"dettaglio_linee": [
+			{"numero_linea": 1, "descrizione": "Servizio", "quantita": "1", "prezzo_unitario": "70", "prezzo_totale": "70",
+			 "aliquota_iva": "0"}
+		], "dati_riepilogo": [{"aliquota_iva": "0", "imponibile_importo": "70", "imposta": "0"}]},
+	}],
+}
 
 
 class TestPermessiMetodi(IntegrationTestCase):
@@ -53,13 +71,14 @@ class TestPermessiMetodi(IntegrationTestCase):
 			}).insert(ignore_permissions=True)
 		frappe.set_user(email)
 
-	def _fattura(self):
+	def _fattura(self, conferma=True):
 		frappe.db.set_value("Company", COMPANY, "custom_numero_alla_conferma", 0)
 		doc = frappe.get_doc({
 			"doctype": "Sales Invoice", "company": COMPANY, "customer": self.customer, "currency": "EUR",
 			"items": [{"item_code": ITEM, "qty": 1, "rate": 100}],
 		}).insert(ignore_permissions=True)
-		doc.submit()
+		if conferma:
+			doc.submit()
 		doc.db_set("payment_terms_template", TERMS)
 		return doc
 
@@ -79,6 +98,39 @@ class TestPermessiMetodi(IntegrationTestCase):
 		doc.submit()
 		return doc
 
+	def _ricevuta(self):
+		doc = frappe.get_doc({
+			"doctype": "Purchase Receipt", "company": COMPANY, "supplier": self.supplier, "currency": "EUR",
+			"items": [{"item_code": ITEM, "qty": 1, "rate": 70}],
+		}).insert(ignore_permissions=True)
+		doc.submit()
+		return doc
+
+	def _sdi(self):
+		return frappe.get_doc({
+			"doctype": "Fattura Fornitori SDI", "via_webhook": 1, "company": COMPANY,
+			"partita_iva_fornitore": SUPPLIER_VAT, "dati_fattura": json.dumps(FATTURA),
+		}).insert(ignore_permissions=True)
+
+	def _senza(self, diritto):
+		"""The user of the test without one right, the others as they are."""
+		vero = frappe.permissions.has_permission
+		return mock.patch(
+			"frappe.permissions.has_permission",
+			lambda doctype, ptype="read", *args, **kwargs: ptype != diritto and vero(doctype, ptype, *args, **kwargs),
+		)
+
+	def _solo(self, doctype, nome):
+		"""User Permission: the user of the test sees one record only of that doctype."""
+		utente = frappe.session.user
+		frappe.set_user("Administrator")
+		frappe.get_doc({
+			"doctype": "User Permission", "user": utente, "allow": doctype, "for_value": nome, "apply_to_all_doctypes": 1,
+		}).insert(ignore_permissions=True)
+		frappe.set_user(utente)
+
+	# Sales Invoice
+
 	def test_scadenze_solo_con_il_diritto_sulla_fattura(self):
 		fattura = self._fattura()
 		prima = frappe.get_all("Payment Schedule", {"parent": fattura.name}, ["name", "due_date"])
@@ -91,8 +143,22 @@ class TestPermessiMetodi(IntegrationTestCase):
 		# as Frappe does for any change to a submitted document
 		fattura = self._fattura()
 		self._come("Accounts User")
-		negato = lambda doctype, ptype="read", *args, **kwargs: ptype != "submit"  # noqa: E731
-		with mock.patch("frappe.permissions.has_permission", negato), self.assertRaises(frappe.PermissionError):
+		with self._senza("submit"), self.assertRaises(frappe.PermissionError):
+			recalculate_payment_schedule(fattura.name)
+
+	def test_scadenze_di_una_bozza_vogliono_la_scrittura(self):
+		bozza = self._fattura(conferma=False)
+		self._come("Accounts User")
+		with self._senza("write"), self.assertRaises(frappe.PermissionError):
+			recalculate_payment_schedule(bozza.name)
+		with self._senza("submit"):
+			self.assertTrue(recalculate_payment_schedule(bozza.name)["success"])
+
+	def test_scadenze_di_una_annullata_non_si_toccano(self):
+		fattura = self._fattura()
+		fattura.cancel()
+		self._come("Accounts User")
+		with self.assertRaisesRegex(frappe.ValidationError, "annullata"):
 			recalculate_payment_schedule(fattura.name)
 
 	def test_scadenze_ricalcolate_da_chi_puo(self):
@@ -104,6 +170,22 @@ class TestPermessiMetodi(IntegrationTestCase):
 			getdate(add_days(fattura.posting_date, 30)),
 		)
 
+	def test_xml_non_dice_nulla_a_chi_non_ha_la_fattura(self):
+		confermata, bozza = self._fattura(), self._fattura(conferma=False)
+		self._come("Projects User")
+		for metodo in (fatture.get_xml, fatture.validate_invoice):
+			for nome in (confermata.name, bozza.name):
+				self.assertRaises(frappe.PermissionError, metodo, nome, "Sales Invoice")
+			self.assertRaises(frappe.PermissionError, metodo, "Administrator", "User")
+		self._come("Accounts User")
+		with self._senza("write"):
+			self.assertRaises(frappe.PermissionError, fatture.validate_invoice, confermata.name, "Sales Invoice")
+		self.assertRaisesRegex(frappe.ValidationError, "confermata", fatture.get_xml, bozza.name, "Sales Invoice")
+		with mock.patch.object(fatture, "prepare_and_attach_invoice", side_effect=InterruptedError):
+			self.assertRaises(InterruptedError, fatture.get_xml, confermata.name, "Sales Invoice")
+
+	# Delivery Note
+
 	def test_importi_del_ddt_solo_a_chi_lo_legge(self):
 		ddt = self._ddt()
 		self._come("Purchase User")
@@ -111,39 +193,135 @@ class TestPermessiMetodi(IntegrationTestCase):
 		self._come("Accounts User")
 		self.assertEqual(calculate_billing_gap(ddt.name)["billing_gap"], 100)
 
-	def test_associazioni_fornitore_articolo_non_chiamabili_dal_browser(self):
+	def test_forzare_la_fatturazione_vuole_il_diritto_di_conferma(self):
+		ddt = self._ddt()
+		self._come("Stock User")
+		with self._senza("submit"):
+			self.assertRaises(frappe.PermissionError, force_billing_complete, ddt.name, "prova")
+			self.assertRaises(frappe.PermissionError, revert_billing_adjustment, ddt.name)
+		self.assertRaisesRegex(frappe.ValidationError, "too large", force_billing_complete, ddt.name, "prova")
+
+	# Supplier invoices
+
+	def test_associazioni_fornitore_articolo_solo_a_chi_scrive_gli_articoli(self):
+		associazioni = [{"item_code": ITEM, "supplier_part_no": "T154-A"}]
 		self._come("Accounts User")
 		self.assertRaises(
-			frappe.PermissionError, frappe.is_whitelisted, fatture_passive.save_item_supplier_mappings
+			frappe.PermissionError, fatture_passive.save_item_supplier_mappings, associazioni, self.supplier
 		)
+		self._come("Item Manager", "Accounts User")
+		fatture_passive.save_item_supplier_mappings(associazioni, self.supplier)
+		self.assertTrue(frappe.db.exists("Item Supplier", {"parent": ITEM, "supplier_part_no": "T154-A"}))
 
-	def test_ordini_aperti_solo_a_chi_li_legge(self):
-		ordine = self._ordine()
-		self._come("Accounts User")  # reads the supplier, not its orders
-		self.assertEqual(fatture_passive.get_open_purchase_documents_summary(SUPPLIER_VAT)["purchase_orders"], [])
+	def test_import_della_fattura_ricorda_solo_per_chi_scrive_gli_articoli(self):
+		def importa(codice):
+			return fatture_passive.process_supplier_invoice(
+				{**FATTURA, "company": COMPANY}, item_mappings={"1": {"item_code": ITEM}},
+				remember_mappings=[{"item_code": ITEM, "supplier_part_no": codice}],
+			)
+
+		self._come("Accounts User")
+		self.assertEqual(frappe.db.get_value("Purchase Invoice", importa("T154-B"), "supplier"), self.supplier)
+		self.assertFalse(frappe.db.exists("Item Supplier", {"supplier_part_no": "T154-B"}))
+		self._come("Item Manager", "Accounts User")
+		self.assertTrue(importa("T154-C"))
+		self.assertTrue(frappe.db.exists("Item Supplier", {"parent": ITEM, "supplier_part_no": "T154-C"}))
+
+	def test_import_rifiutato_prima_di_leggere(self):
+		sdi = self._sdi()
+		importa = fatture_passive.process_supplier_invoice
+		self._come("Projects User")
+		with mock.patch.object(fatture_passive, "get_or_create_supplier") as fornitore:
+			self.assertRaises(frappe.PermissionError, importa, FATTURA)
+			self._come("Accounts User")  # creates invoices, does not see the ones from SDI
+			self.assertRaises(frappe.PermissionError, importa, FATTURA, sdi.name)
+			fornitore.assert_not_called()
+
+	def test_documenti_aperti_solo_a_chi_li_legge(self):
+		ordine, ricevuta = self._ordine(), self._ricevuta()
+
+		def aperti():
+			risposta = fatture_passive.get_open_purchase_documents_summary(SUPPLIER_VAT)
+			return [[riga.name for riga in risposta[chiave]] for chiave in ("purchase_orders", "purchase_receipts")]
+
+		self._come("Accounts User")  # reads the supplier and its receipts, not its orders
+		self.assertEqual(aperti(), [[], [ricevuta.name]])
 		self._come("Purchase User")
-		ordini = fatture_passive.get_open_purchase_documents_summary(SUPPLIER_VAT)["purchase_orders"]
-		self.assertIn(ordine.name, [riga.name for riga in ordini])
+		self.assertEqual(aperti(), [[ordine.name], [ricevuta.name]])
 
-	def test_fattura_da_ordine_solo_a_chi_legge_la_fattura_sdi(self):
-		ordine = self._ordine()
-		sdi = frappe.get_doc({
-			"doctype": "Fattura Fornitori SDI", "via_webhook": 1, "company": COMPANY, "partita_iva_fornitore": SUPPLIER_VAT,
-			"dati_fattura": json.dumps({"fattura_elettronica_body": [{"dati_generali": {"dati_generali_documento": {
-				"numero": "T154", "data": today()}}}]}),
-		}).insert(ignore_permissions=True)
-		crea = fatture_passive.create_purchase_invoice_from_document
-		self._come("Purchase User", "Accounts User")
-		self.assertRaises(frappe.PermissionError, crea, ordine.name, "Purchase Order", "T154", sdi.name)
-		frappe.set_user("Administrator")
-		self.assertTrue(crea(ordine.name, "Purchase Order", "T154", sdi.name))
+	def test_documenti_aperti_i_dieci_leggibili_anche_dopo_altri_dieci(self):
+		ordini = [self._ordine().name for _ in range(11)]
+		frappe.db.set_value("Purchase Order", ordini[0], "transaction_date", add_days(today(), -1))  # the last one
+		self._come("Purchase User")
+		vero = frappe.has_permission
+
+		def solo_il_primo(doctype, *args, doc=None, **kwargs):
+			if doctype == "Purchase Order" and doc:
+				return getattr(doc, "name", doc) == ordini[0]
+			return vero(doctype, *args, doc=doc, **kwargs)
+
+		with mock.patch.object(frappe, "has_permission", solo_il_primo):
+			righe = fatture_passive.get_open_purchase_documents_summary(SUPPLIER_VAT)["purchase_orders"]
+		self.assertEqual([riga.name for riga in righe], [ordini[0]])
+
+	def test_fattura_da_ordine_o_ricevuta_solo_a_chi_legge_la_fattura_sdi(self):
+		sdi, crea = self._sdi(), fatture_passive.create_purchase_invoice_from_document
+		for doc in (self._ordine(), self._ricevuta()):
+			self._come("Purchase User", "Accounts User")
+			self.assertRaises(frappe.PermissionError, crea, doc.name, doc.doctype, "T154", sdi.name)
+			self._come("Purchase User", "Accounts User", "System Manager")
+			self.assertEqual(frappe.db.get_value("Purchase Invoice", crea(doc.name, doc.doctype, "T154", sdi.name), "bill_no"), "T154")
+			frappe.set_user("Administrator")
 
 	def test_articoli_solo_a_chi_li_legge(self):
-		righe = json.dumps([{"numero_linea": 1, "descrizione": ITEM}])
-		cerca = ("Item", ITEM, "name", 0, 20, {"default_supplier": self.supplier})
+		fatture_passive.save_item_supplier_mappings([{"item_code": ITEM, "supplier_part_no": "T154-D"}], self.supplier)
+		_anagrafica(
+			"Item", "_Test Permessi Altro", item_code="_Test Permessi Altro", stock_uom="Nos", is_stock_item=0,
+			item_group="_Test Numerazione Gruppo Articoli",
+		)
+		righe = json.dumps([{"numero_linea": 1, "descrizione": "T154-D"}])
+
+		def trovati():
+			cerca = fatture_passive.get_items_by_supplier("Item", "_Test", "name", 0, 50, {"default_supplier": self.supplier})
+			return ITEM in [riga[0] for riga in cerca], 1 in fatture_passive.find_matching_items(self.supplier, righe)
+
 		self._come("Projects User")
-		self.assertRaises(frappe.PermissionError, fatture_passive.get_items_by_supplier, *cerca)
+		self.assertRaises(
+			frappe.PermissionError, fatture_passive.get_items_by_supplier, "Item", "", "name", 0, 20,
+			{"default_supplier": self.supplier},
+		)
 		self.assertRaises(frappe.PermissionError, fatture_passive.find_matching_items, self.supplier, righe)
 		self._come("Accounts User")
-		self.assertIn(ITEM, [riga[0] for riga in fatture_passive.get_items_by_supplier(*cerca)])
-		self.assertEqual(fatture_passive.find_matching_items(self.supplier, righe), {})
+		self.assertEqual(trovati(), (True, True))
+		self._solo("Item", "_Test Permessi Altro")
+		self.assertEqual(trovati(), (False, False))
+
+	def test_tipo_di_documento_solo_a_chi_lo_legge(self):
+		self._come("Projects User")
+		self.assertRaises(frappe.PermissionError, fatture_passive.check_document_type, "TD01")
+		self._come("Accounts User")
+		self.assertFalse(fatture_passive.check_document_type("TD01"))
+
+	# VAT registers
+
+	def test_registri_iva_solo_della_societa_dell_utente(self):
+		vendita = self._fattura().name
+		acquisto = frappe.get_doc({
+			"doctype": "Purchase Invoice", "company": COMPANY, "supplier": self.supplier, "currency": "EUR",
+			"bill_no": "T154", "bill_date": today(), "items": [{"item_code": ITEM, "qty": 1, "rate": 70}],
+		}).insert(ignore_permissions=True)
+		acquisto.submit()
+		altra = "_Test Permessi Altra"
+		_anagrafica(
+			"Company", altra, company_name=altra, abbr="_TPA", default_currency="EUR", country="Switzerland",
+			custom_codice_sistema_interscambio="0000000",
+		)
+
+		def registrate():
+			righe = json.dumps([vendite.get_data(frappe._dict()), acquisti.get_data(frappe._dict())], default=str)
+			return vendita in righe, acquisto.name in righe
+
+		self._come("Accounts User")
+		self.assertEqual(registrate(), (True, True))
+		self._solo("Company", altra)
+		self.assertEqual(registrate(), (False, False))

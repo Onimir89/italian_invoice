@@ -41,8 +41,7 @@ def force_billing_complete(delivery_note_name, reason):
 	"""Forza il completamento della fatturazione per piccole differenze"""
 
 	# Verifica permessi
-	if not frappe.has_permission("Delivery Note", "write", delivery_note_name):
-		frappe.throw(_("You don't have permission to perform this operation"))
+	frappe.has_permission("Delivery Note", "submit", delivery_note_name, throw=True)
 
 	# Calcola il gap attuale
 	gap_info = calculate_billing_gap(delivery_note_name)
@@ -97,8 +96,7 @@ def revert_billing_adjustment(delivery_note_name):
 	"""Annulla l'aggiustamento di fatturazione"""
 
 	# Verifica permessi
-	if not frappe.has_permission("Delivery Note", "write", delivery_note_name):
-		frappe.throw(_("You don't have permission to perform this operation"))
+	frappe.has_permission("Delivery Note", "submit", delivery_note_name, throw=True)
 
 	# Verifica se esiste un aggiustamento
 	adjustments = frappe.get_all(

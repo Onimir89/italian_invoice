@@ -82,7 +82,7 @@ frappe.ui.form.on("Sales Invoice", {
     check_due_date_consistency(frm);
 
     // Aggiungi bottone per ricalcolo manuale se ci sono payment terms
-    if (frm.doc.payment_terms_template && !frm.doc.__islocal) {
+    if (frm.doc.payment_terms_template && !frm.doc.__islocal && frm.doc.docstatus !== 2) {
         frm.add_custom_button(__('Recalculate Payment Schedule'), function() {
             frappe.call({
                 method: 'italian_invoice.api.sales_invoice.recalculate_payment_schedule',

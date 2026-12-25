@@ -1,5 +1,6 @@
 import frappe
 from frappe import _
+from frappe.desk.reportview import get_match_cond
 from frappe.utils import flt
 
 
@@ -127,7 +128,8 @@ def get_columns():
 
 def get_data(filters):
 	"""Recupera i dati delle fatture di acquisto e li raggruppa per aliquota IVA"""
-	conditions = get_conditions(filters)
+	# le User Permissions dell'utente, con l'alias della query
+	conditions = get_conditions(filters) + get_match_cond("Purchase Invoice").replace("`tabPurchase Invoice`", "pi")
 
 	invoices = frappe.db.sql(
 		f"""

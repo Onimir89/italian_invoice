@@ -9,6 +9,8 @@ def recalculate_payment_schedule(sales_invoice_name):
 	doc = frappe.get_doc("Sales Invoice", sales_invoice_name)
 	# same right Frappe asks for any change to a submitted document
 	doc.check_permission("submit" if doc.docstatus.is_submitted() else "write")
+	if doc.docstatus.is_cancelled():
+		frappe.throw(_("Una fattura annullata non si modifica."))
 
 	if not doc.payment_terms_template:
 		frappe.throw(_("No Payment Terms Template found"))

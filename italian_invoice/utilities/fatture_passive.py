@@ -8,6 +8,7 @@ from difflib import SequenceMatcher
 
 import frappe
 from frappe import _
+from frappe.desk.reportview import get_match_cond
 
 SUPPLIER_PART_NO_MAX_LEN = 140
 
@@ -58,6 +59,8 @@ def get_or_create_supplier(supplier_vat_id, invoice_data):
 			"is_new": True,
 		}
 
+	except frappe.PermissionError:
+		raise
 	except Exception as e:
 		frappe.log_error(f"Errore in get_or_create_supplier: {str(e)}", "Italian Invoice Passive")
 		return {"success": False, "error": str(e)}
@@ -148,27 +151,29 @@ def get_items_by_supplier(doctype, txt, searchfield, start, page_len, filters):
 		)
 
 	return frappe.db.sql(
-		"""
-		SELECT i.name, i.item_name
-		FROM `tabItem` i
-		LEFT JOIN `tabItem Supplier` isup ON isup.parent = i.name AND isup.supplier = %(supplier)s
-		LEFT JOIN `tabItem Default` idef ON idef.parent = i.name AND idef.default_supplier = %(supplier)s
-		WHERE (i.name LIKE %(txt)s OR i.item_name LIKE %(txt)s)
-		AND i.disabled = 0
-		GROUP BY i.name
-		ORDER BY (isup.name IS NOT NULL OR idef.name IS NOT NULL) DESC, i.name
+		f"""
+		SELECT `tabItem`.name, `tabItem`.item_name
+		FROM `tabItem`
+		LEFT JOIN `tabItem Supplier` isup ON isup.parent = `tabItem`.name AND isup.supplier = %(supplier)s
+		LEFT JOIN `tabItem Default` idef ON idef.parent = `tabItem`.name AND idef.default_supplier = %(supplier)s
+		WHERE (`tabItem`.name LIKE %(txt)s OR `tabItem`.item_name LIKE %(txt)s)
+		AND `tabItem`.disabled = 0
+		{get_match_cond("Item")}
+		GROUP BY `tabItem`.name
+		ORDER BY (isup.name IS NOT NULL OR idef.name IS NOT NULL) DESC, `tabItem`.name
 		LIMIT %(start)s, %(page_len)s
 		""",
 		{"supplier": supplier, "txt": f"%{txt}%", "start": int(start), "page_len": int(page_len)},
 	)
 
 
+@frappe.whitelist()
 def save_item_supplier_mappings(mappings, supplier_name):
 	"""
 	Salva le associazioni fornitore-articolo nella child table Item Supplier.
-	Chiamata da process_supplier_invoice dopo 'Ricorda associazione'. Non è chiamabile dal browser:
-	salva l'articolo anche per chi crea la fattura senza poter scrivere gli articoli.
+	Chiamata dopo che l'utente conferma il dialog con 'Ricorda associazione', coi diritti dell'utente.
 	"""
+	frappe.has_permission("Item", "write", throw=True)
 	if isinstance(mappings, str):
 		mappings = json.loads(mappings)
 
@@ -207,7 +212,7 @@ def save_item_supplier_mappings(mappings, supplier_name):
 				"supplier": supplier_name,
 				"supplier_part_no": part_no,
 			})
-		item_doc.save(ignore_permissions=True)
+		item_doc.save()
 
 
 @frappe.whitelist()
@@ -283,6 +288,14 @@ def find_matching_items(supplier_name, invoice_lines):
 
 	matches = {}
 	from_supplier, from_default = _get_supplier_items(supplier_name)
+	# solo gli articoli che l'utente può leggere (User Permissions comprese)
+	items_details = frappe.get_list(
+		"Item",
+		filters={"name": ["in", [e["item_code"] for e in from_supplier + from_default]]},
+		fields=["name", "item_name", "description"],
+	)
+	all_item_codes = [item["name"] for item in items_details]
+	from_supplier = [e for e in from_supplier if e["item_code"] in all_item_codes]
 
 	# Indice supplier_part_no → item_code per lookup rapido (normalizzato a 140 char)
 	part_no_map = {}
@@ -291,21 +304,9 @@ def find_matching_items(supplier_name, invoice_lines):
 		if pn:
 			part_no_map[pn] = entry["item_code"]
 
-	# Tutti gli item_code del fornitore (da entrambe le fonti)
-	all_item_codes = list(set(
-		[e["item_code"] for e in from_supplier] + [e["item_code"] for e in from_default]
-	))
-
-	# Dettagli degli item per il matching per similarità
-	items_details = []
 	# Bulk fetch expense accounts per tutti gli item del fornitore
 	expense_accounts = {}
 	if all_item_codes:
-		items_details = frappe.get_all(
-			"Item",
-			filters={"name": ["in", all_item_codes]},
-			fields=["name", "item_name", "description"],
-		)
 		for row in frappe.get_all(
 			"Item Default",
 			filters={"parent": ["in", all_item_codes]},
@@ -380,6 +381,11 @@ def process_supplier_invoice(
 	Returns:
 	    Nome della Purchase Invoice creata
 	"""
+	frappe.has_permission("Purchase Invoice", "create", throw=True)
+	if fattura_fornitori_sdi:
+		fattura_sdi_doc = frappe.get_doc("Fattura Fornitori SDI", fattura_fornitori_sdi)
+		fattura_sdi_doc.check_permission("write")
+
 	try:
 		# Parse dati se necessario
 		if isinstance(invoice_data, str):
@@ -411,7 +417,6 @@ def process_supplier_invoice(
 
 		# Determina company
 		if fattura_fornitori_sdi:
-			fattura_sdi_doc = frappe.get_doc("Fattura Fornitori SDI", fattura_fornitori_sdi)
 			company = fattura_sdi_doc.company
 		else:
 			company = invoice_data.get("company", frappe.defaults.get_user_default("Company"))
@@ -459,11 +464,15 @@ def process_supplier_invoice(
 			fattura_sdi_doc.save()
 
 		# Salva associazioni Item Supplier per auto-apprendimento
-		if remember_mappings:
+		if remember_mappings and frappe.has_permission("Item", "write"):
 			save_item_supplier_mappings(remember_mappings, supplier)
+		elif remember_mappings:
+			frappe.msgprint(_("Associazioni non ricordate: serve il permesso di modificare gli articoli."), alert=True)
 
 		return purchase_invoice.name
 
+	except frappe.PermissionError:
+		raise
 	except Exception as e:
 		frappe.log_error(f"Errore importazione: {str(e)}", "Italian Invoice Passive")
 		frappe.throw(f"Errore importazione fattura: {str(e)}")
@@ -544,12 +553,11 @@ def get_open_purchase_documents_summary(supplier_vat):
         AND parent.status NOT IN ('Closed', 'Completed', 'Cancelled')
         AND (item.billed_amt < item.amount OR item.billed_amt IS NULL)
         ORDER BY parent.transaction_date DESC
-        LIMIT 10
     """,
 		{"supplier": supplier},
 		as_dict=True,
 	)
-	result["purchase_orders"] = [po for po in pos if frappe.has_permission("Purchase Order", doc=po.name)]
+	result["purchase_orders"] = [po for po in pos if frappe.has_permission("Purchase Order", doc=po.name)][:10]
 
 	# Purchase Receipts aperti
 	prs = frappe.db.sql(
@@ -565,12 +573,11 @@ def get_open_purchase_documents_summary(supplier_vat):
         AND parent.status NOT IN ('Closed', 'Completed', 'Cancelled')
         AND (item.billed_amt < item.amount OR item.billed_amt IS NULL)
         ORDER BY parent.posting_date DESC
-        LIMIT 10
     """,
 		{"supplier": supplier},
 		as_dict=True,
 	)
-	result["purchase_receipts"] = [pr for pr in prs if frappe.has_permission("Purchase Receipt", doc=pr.name)]
+	result["purchase_receipts"] = [pr for pr in prs if frappe.has_permission("Purchase Receipt", doc=pr.name)][:10]
 
 	return result
 
@@ -1162,6 +1169,7 @@ def check_document_type(document_type_code):
 	Returns:
 	    True se è un'autofattura, False altrimenti
 	"""
+	frappe.has_permission("Tipologia di documento e-Invoice", throw=True)
 	try:
 		doc_type = frappe.get_doc("Tipologia di documento e-Invoice", document_type_code)
 		if doc_type.tipologia == "AutoFattura":
