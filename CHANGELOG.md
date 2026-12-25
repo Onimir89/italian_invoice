@@ -10,9 +10,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Security
 I metodi chiamabili dal browser lavorano coi diritti di chi li chiama:
 - `recalculate_payment_schedule` chiede il diritto sulla fattura (conferma se è confermata, scrittura se è in bozza) e rifiuta le annullate.
-- `calculate_billing_gap` chiede la lettura del DDT, `force_billing_complete` e `revert_billing_adjustment` il diritto di conferma.
+- `calculate_billing_gap` chiede la lettura del DDT, `force_billing_complete` e `revert_billing_adjustment` il diritto di conferma; con quel diritto ora riescono anche a chi non è Administrator (il registro delle forzature non dava a nessun ruolo il diritto di creare righe).
 - `validate_invoice` e `get_xml` accettano solo fatture e chiedono la scrittura prima di ogni altra risposta.
-- `save_item_supplier_mappings` chiede la scrittura degli articoli. Nell'import di una fattura fornitore «Ricorda associazione» vale solo per chi li può modificare: per gli altri la fattura si crea e un avviso lo dice.
+- `save_item_supplier_mappings` chiede la scrittura degli articoli. Nell'import di una fattura fornitore «Ricorda associazione» vale solo per gli articoli che l'utente può modificare: per gli altri la fattura si crea e un avviso li nomina.
 - `process_supplier_invoice` chiede prima il diritto di creare la fattura e quello sulla Fattura Fornitori SDI; un permesso mancante resta un errore di permesso.
 - `get_open_purchase_documents_summary`, `get_items_by_supplier`, `find_matching_items` e i due registri IVA restituiscono solo ciò che l'utente può leggere, User Permissions comprese.
 - `create_purchase_invoice_from_document` chiede la lettura della Fattura Fornitori SDI, `check_document_type` quella del tipo di documento.

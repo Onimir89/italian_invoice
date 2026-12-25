@@ -60,7 +60,7 @@ def force_billing_complete(delivery_note_name, reason):
 			"adjustment_date": now(),
 		}
 	)
-	log.insert()
+	log.insert(ignore_permissions=True)  # il registro non si scrive a mano: vale il diritto sul DDT
 
 	# Aggiorna il Delivery Note
 	dn = frappe.get_doc("Delivery Note", delivery_note_name)
@@ -132,7 +132,7 @@ def revert_billing_adjustment(delivery_note_name):
 	dn.save(ignore_permissions=True)
 
 	# Cancella il log di aggiustamento
-	frappe.delete_doc("Delivery Note Billing Adjustment Log", adjustments[0].name)
+	frappe.delete_doc("Delivery Note Billing Adjustment Log", adjustments[0].name, ignore_permissions=True)
 
 	# Aggiungi commento
 	dn.add_comment(

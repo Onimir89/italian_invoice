@@ -464,11 +464,16 @@ def process_supplier_invoice(
 			fattura_sdi_doc.save()
 
 		# Salva associazioni Item Supplier per auto-apprendimento
-		if remember_mappings and frappe.has_permission("Item", "write"):
-			save_item_supplier_mappings(remember_mappings, supplier)
-		elif remember_mappings:
+		to_remember = [m for m in remember_mappings or [] if m.get("item_code")]
+		allowed = [m for m in to_remember if frappe.has_permission("Item", "write", doc=m["item_code"])]
+		if allowed:
+			save_item_supplier_mappings(allowed, supplier)
+		if len(allowed) < len(to_remember):
 			frappe.msgprint(
-				_("Associazioni non ricordate: serve il permesso di modificare gli articoli."), alert=True
+				_("Associazioni non ricordate: {0}. Serve il permesso di modificare l'articolo.").format(
+					", ".join(m["item_code"] for m in to_remember if m not in allowed)
+				),
+				alert=True,
 			)
 
 		return purchase_invoice.name
