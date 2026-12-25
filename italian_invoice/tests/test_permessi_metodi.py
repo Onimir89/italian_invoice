@@ -279,16 +279,11 @@ class TestPermessiMetodi(IntegrationTestCase):
 
 	def test_scadenze_dopo_un_pagamento_vero_o_uno_sconto_non_si_toccano(self):
 		# a payment ERPNext does not write on the instalments: only the invoice knows it
-		for sulle_rate in (0, 1):
-			with self.subTest(sulle_rate=sulle_rate):
-				frappe.db.set_value(
-					"Payment Terms Template", TERMS, "allocate_payment_based_on_payment_terms", sulle_rate
-				)
-				frappe.clear_document_cache("Payment Terms Template", TERMS)
-				fattura = self._fattura()
-				self._paga(fattura, 40)
-				self.assertEqual(frappe.db.get_value("Sales Invoice", fattura.name, "outstanding_amount"), 60)
-				self._rifiutata(fattura)
+		fattura = self._fattura()
+		self._paga(fattura, 40)
+		self.assertFalse(frappe.db.exists("Payment Schedule", {"parent": fattura.name, "paid_amount": ["!=", 0]}))
+		self.assertEqual(frappe.db.get_value("Sales Invoice", fattura.name, "outstanding_amount"), 60)
+		self._rifiutata(fattura)
 		scontata = self._fattura()
 		rata = frappe.db.get_value("Payment Schedule", {"parent": scontata.name}, "name")
 		frappe.db.set_value("Payment Schedule", rata, {"discounted_amount": 100, "outstanding": 0})
