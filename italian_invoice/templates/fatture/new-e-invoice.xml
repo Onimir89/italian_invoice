@@ -69,9 +69,14 @@
             <DatiAnagrafici>
                 {% if doc.cessionario_committente.type == "Individual" %}
                     <CodiceFiscale>{{ doc.cessionario_committente.fiscal_code }}</CodiceFiscale>
+                    {# I due campi solo se ci sono entrambi: uno solo si mescolerebbe col nome del cliente #}
+                    {% set nome, cognome = (doc.cessionario_committente.first_name or "")|trim, (doc.cessionario_committente.last_name or "")|trim %}
+                    {% if not (nome and cognome) %}
+                        {% set nome, cognome = doc.cessionario_committente.name.split()[0], doc.cessionario_committente.name.split()[1:]|join(' ') %}
+                    {% endif %}
                     <Anagrafica>
-                        <Nome>{{ doc.cessionario_committente.first_name or doc.cessionario_committente.name.split()[0] }}</Nome>
-                        <Cognome>{{ doc.cessionario_committente.last_name or doc.cessionario_committente.name.split()[1:]|join(' ') }}</Cognome>
+                        <Nome>{{ nome }}</Nome>
+                        <Cognome>{{ cognome }}</Cognome>
                     </Anagrafica>
                 {% else %}
                     {# IdFiscaleIVA solo se il cliente ha la Partita IVA: gli enti

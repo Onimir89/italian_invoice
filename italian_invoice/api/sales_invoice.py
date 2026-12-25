@@ -1,6 +1,6 @@
 import frappe
 from frappe import _
-from frappe.utils import add_days, add_months, get_last_day, getdate
+from frappe.utils import add_days, add_months, flt, get_last_day, getdate
 
 
 @frappe.whitelist()
@@ -21,14 +21,11 @@ def recalculate_payment_schedule(sales_invoice_name):
 	if not template.terms:
 		frappe.throw(_("Payment Terms Template has no terms"))
 
-	# the new rows start from zero paid: what was already paid on one would be lost
-	if frappe.db.get_value(
-		"Payment Schedule",
-		{"parent": sales_invoice_name, "parenttype": "Sales Invoice", "paid_amount": ["!=", 0]},
-		"name",
-		for_update=True,
-	):
-		frappe.throw(_("Una rata di questa fattura è già pagata: le scadenze non si ricalcolano."))
+	# the new rows ask the whole total again: what was already paid, advanced or discounted would be lost
+	if _is_partly_paid(doc):
+		frappe.throw(
+			_("Questa fattura è già pagata o compensata, anche solo in parte: le scadenze non si ricalcolano.")
+		)
 
 	# Delete existing payment schedule
 	frappe.db.delete(
@@ -74,6 +71,25 @@ def recalculate_payment_schedule(sales_invoice_name):
 	frappe.db.commit()
 
 	return {"success": True, "message": _("Payment schedule recalculated successfully")}
+
+
+def _is_partly_paid(doc):
+	"""ERPNext writes a payment on the instalments only if the template asks for it: the invoice knows them all."""
+	row = frappe.db.get_value(
+		"Sales Invoice", doc.name, ["outstanding_amount", "total_advance"], as_dict=True, for_update=True
+	)
+	if doc.party_account_currency == doc.currency:
+		total = doc.rounded_total or doc.grand_total
+	else:
+		total = doc.base_rounded_total or doc.base_grand_total
+	if row.total_advance or (doc.docstatus.is_submitted() and flt(row.outstanding_amount - total, 2)):
+		return True
+	rows = frappe.get_all(
+		"Payment Schedule",
+		{"parent": doc.name, "parenttype": "Sales Invoice"},
+		["paid_amount", "discounted_amount"],
+	)
+	return any(row.paid_amount or row.discounted_amount for row in rows)
 
 
 def calculate_due_date(posting_date, term):

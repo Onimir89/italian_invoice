@@ -102,6 +102,9 @@ def execute(doc, method=None):
 				for payment_schedule in original_invoice.payment_schedule:
 					payment_schedule.name = None
 					payment_schedule.parent = None
+					# what the invoice was paid is not paid on its credit note
+					payment_schedule.paid_amount = payment_schedule.discounted_amount = 0
+					payment_schedule.outstanding = payment_schedule.payment_amount
 
 					doc.append("payment_schedule", payment_schedule)
 			doc.payment_terms_template = original_invoice.payment_terms_template
