@@ -467,7 +467,9 @@ def process_supplier_invoice(
 		if remember_mappings and frappe.has_permission("Item", "write"):
 			save_item_supplier_mappings(remember_mappings, supplier)
 		elif remember_mappings:
-			frappe.msgprint(_("Associazioni non ricordate: serve il permesso di modificare gli articoli."), alert=True)
+			frappe.msgprint(
+				_("Associazioni non ricordate: serve il permesso di modificare gli articoli."), alert=True
+			)
 
 		return purchase_invoice.name
 
@@ -557,7 +559,8 @@ def get_open_purchase_documents_summary(supplier_vat):
 		{"supplier": supplier},
 		as_dict=True,
 	)
-	result["purchase_orders"] = [po for po in pos if frappe.has_permission("Purchase Order", doc=po.name)][:10]
+	readable = [po for po in pos if frappe.has_permission("Purchase Order", doc=po.name)]
+	result["purchase_orders"] = readable[:10]
 
 	# Purchase Receipts aperti
 	prs = frappe.db.sql(
@@ -577,7 +580,8 @@ def get_open_purchase_documents_summary(supplier_vat):
 		{"supplier": supplier},
 		as_dict=True,
 	)
-	result["purchase_receipts"] = [pr for pr in prs if frappe.has_permission("Purchase Receipt", doc=pr.name)][:10]
+	readable = [pr for pr in prs if frappe.has_permission("Purchase Receipt", doc=pr.name)]
+	result["purchase_receipts"] = readable[:10]
 
 	return result
 
