@@ -247,6 +247,18 @@ class TestPermessiMetodi(IntegrationTestCase):
 			getdate(add_days(fattura.posting_date, 30)),
 		)
 
+	def test_scadenze_con_una_rata_pagata_non_si_toccano(self):
+		# portal #156: the new rows would start again from zero paid
+		fattura = self._fattura()
+		campi = ["name", "due_date", "paid_amount", "outstanding"]
+		rata = frappe.db.get_value("Payment Schedule", {"parent": fattura.name}, "name")
+		frappe.db.set_value("Payment Schedule", rata, {"paid_amount": 40, "outstanding": 60})
+		prima = frappe.get_all("Payment Schedule", {"parent": fattura.name}, campi)
+		self._come("Accounts User")
+		with self.assertRaisesRegex(frappe.ValidationError, "già pagata"):
+			recalculate_payment_schedule(fattura.name)
+		self.assertEqual(frappe.get_all("Payment Schedule", {"parent": fattura.name}, campi), prima)
+
 	def test_xml_non_dice_nulla_a_chi_non_ha_la_fattura(self):
 		confermata, bozza, ddt = self._fattura(), self._fattura(conferma=False), self._ddt()
 		self._come("Projects User")
