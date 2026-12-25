@@ -301,9 +301,42 @@ class TestPermessiMetodi(IntegrationTestCase):
 		self._paga(fattura, 40)
 		rata = frappe.db.get_value("Payment Schedule", {"parent": fattura.name}, "name")
 		frappe.db.set_value("Payment Schedule", rata, {"paid_amount": 40, "outstanding": 60})
-		nota = make_sales_return(fattura.name).insert(ignore_permissions=True)
-		self.assertTrue(nota.payment_schedule)
-		self.assertEqual({riga.paid_amount for riga in nota.payment_schedule}, {0})
+		campi = ("payment_amount", "outstanding", "paid_amount", "discounted_amount")
+		in_euro = ("base_payment_amount", "base_outstanding", "base_paid_amount")
+		for prezzo in (100, 30):  # the whole invoice, a part of it
+			with self.subTest(prezzo=prezzo):
+				nota = make_sales_return(fattura.name)
+				nota.items[0].rate = prezzo
+				nota.insert(ignore_permissions=True)
+				nota.save(ignore_permissions=True)  # the second save does not add them again
+				self.assertEqual([[riga.get(campo) for campo in campi] for riga in nota.payment_schedule], [[prezzo, prezzo, 0, 0]])
+				self.assertEqual([[riga.get(campo) for campo in in_euro] for riga in nota.payment_schedule], [[prezzo, prezzo, 0]])
+
+	def test_le_rate_della_nota_di_credito_fanno_il_suo_totale(self):
+		fattura = self._fattura()
+		rata = frappe.get_doc("Payment Schedule", {"parent": fattura.name})
+		rata.db_set({"invoice_portion": 33.33, "payment_amount": 33.33})
+		for quota in (33.33, 33.34):
+			altra = frappe.copy_doc(rata)
+			altra.update({"parent": fattura.name, "parenttype": "Sales Invoice", "parentfield": "payment_schedule"})
+			altra.update({"invoice_portion": quota, "payment_amount": quota})
+			altra.insert(ignore_permissions=True)
+		nota = make_sales_return(fattura.name)
+		nota.items[0].rate = 10.01
+		nota.insert(ignore_permissions=True)
+		self.assertEqual([riga.payment_amount for riga in nota.payment_schedule], [3.34, 3.34, 3.33])
+
+	def test_scadenze_senza_niente_di_pagato_si_ricalcolano(self):
+		for caso, valori in {
+			"arrotondata": {"grand_total": 99.6, "rounded_total": 100},
+			"in valuta": {"currency": "USD", "base_grand_total": 90, "base_rounded_total": 0, "outstanding_amount": 90},
+		}.items():
+			with self.subTest(caso):
+				fattura = self._fattura()
+				fattura.db_set(valori)
+				self._come("Accounts User")
+				self.assertTrue(recalculate_payment_schedule(fattura.name)["success"])
+				frappe.set_user("Administrator")
 
 	def test_xml_non_dice_nulla_a_chi_non_ha_la_fattura(self):
 		confermata, bozza, ddt = self._fattura(), self._fattura(conferma=False), self._ddt()
