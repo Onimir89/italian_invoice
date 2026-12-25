@@ -5,6 +5,15 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [16+fase.3] - 2026-12-25 (tag `v16-fase.3`)
+
+### Security
+- `recalculate_payment_schedule` chiede il diritto sulla fattura: conferma se è confermata, scrittura se è in bozza.
+- `calculate_billing_gap` chiede la lettura del DDT.
+- `save_item_supplier_mappings` non è più chiamabile dal browser: la usa solo l'import della fattura fornitore.
+- `get_open_purchase_documents_summary` restituisce solo gli ordini e le ricevute che l'utente può leggere.
+- `create_purchase_invoice_from_document` chiede la lettura della Fattura Fornitori SDI; `get_items_by_supplier` e `find_matching_items` quella degli articoli.
+
 ## [16+fase.2] - 2026-11-14 (tag `v16-fase.2`)
 
 ### Changed

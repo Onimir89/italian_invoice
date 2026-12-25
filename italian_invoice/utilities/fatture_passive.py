@@ -135,6 +135,7 @@ def create_supplier(supplier_data, company):
 def get_items_by_supplier(doctype, txt, searchfield, start, page_len, filters):
 	"""Query per ottenere tutti gli Item, prioritizzando quelli associati al fornitore
 	tramite Item Supplier o Item Default."""
+	frappe.has_permission("Item", throw=True)
 	supplier = filters.get("default_supplier")
 	if not supplier:
 		return frappe.get_list(
@@ -162,11 +163,11 @@ def get_items_by_supplier(doctype, txt, searchfield, start, page_len, filters):
 	)
 
 
-@frappe.whitelist()
 def save_item_supplier_mappings(mappings, supplier_name):
 	"""
 	Salva le associazioni fornitore-articolo nella child table Item Supplier.
-	Chiamata dopo che l'utente conferma il dialog con 'Ricorda associazione'.
+	Chiamata da process_supplier_invoice dopo 'Ricorda associazione'. Non è chiamabile dal browser:
+	salva l'articolo anche per chi crea la fattura senza poter scrivere gli articoli.
 	"""
 	if isinstance(mappings, str):
 		mappings = json.loads(mappings)
@@ -274,6 +275,7 @@ def find_matching_items(supplier_name, invoice_lines):
 	Returns:
 	    dict: {numero_linea: {"item_code": "...", "expense_account": "..."}}
 	"""
+	frappe.has_permission("Item", throw=True)
 	if isinstance(invoice_lines, str):
 		invoice_lines = json.loads(invoice_lines)
 
@@ -547,7 +549,7 @@ def get_open_purchase_documents_summary(supplier_vat):
 		{"supplier": supplier},
 		as_dict=True,
 	)
-	result["purchase_orders"] = pos
+	result["purchase_orders"] = [po for po in pos if frappe.has_permission("Purchase Order", doc=po.name)]
 
 	# Purchase Receipts aperti
 	prs = frappe.db.sql(
@@ -568,7 +570,7 @@ def get_open_purchase_documents_summary(supplier_vat):
 		{"supplier": supplier},
 		as_dict=True,
 	)
-	result["purchase_receipts"] = prs
+	result["purchase_receipts"] = [pr for pr in prs if frappe.has_permission("Purchase Receipt", doc=pr.name)]
 
 	return result
 
@@ -590,6 +592,9 @@ def create_purchase_invoice_from_document(doc_name, doctype, bill_no, fattura_sd
 	"""
 	from italian_invoice.utilities.fatture import get_fattura_body
 
+	fattura_sdi = frappe.get_doc("Fattura Fornitori SDI", fattura_sdi_name)
+	fattura_sdi.check_permission("read")
+
 	if doctype == "Purchase Order":
 		from erpnext.buying.doctype.purchase_order.purchase_order import (
 			make_purchase_invoice,
@@ -607,9 +612,6 @@ def create_purchase_invoice_from_document(doc_name, doctype, bill_no, fattura_sd
 
 	# Imposta bill_no
 	pi.bill_no = bill_no
-
-	# Estrai dati dalla Fattura Fornitori SDI
-	fattura_sdi = frappe.get_doc("Fattura Fornitori SDI", fattura_sdi_name)
 
 	# Estrai data fattura e allinea posting_date e bill_date
 	bill_date = _get_bill_date_from_fattura_sdi(fattura_sdi)

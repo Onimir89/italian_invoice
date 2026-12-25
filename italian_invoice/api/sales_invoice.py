@@ -7,6 +7,8 @@ from frappe.utils import add_days, add_months, get_last_day, getdate
 def recalculate_payment_schedule(sales_invoice_name):
 	"""Recalculate payment schedule for submitted Sales Invoice"""
 	doc = frappe.get_doc("Sales Invoice", sales_invoice_name)
+	# same right Frappe asks for any change to a submitted document
+	doc.check_permission("submit" if doc.docstatus.is_submitted() else "write")
 
 	if not doc.payment_terms_template:
 		frappe.throw(_("No Payment Terms Template found"))
